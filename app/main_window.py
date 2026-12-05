@@ -10,6 +10,7 @@ from PySide6.QtCore import QEvent, QSettings, QSize, Qt, QTimer, QUrl
 from PySide6.QtGui import QAction, QBrush, QClipboard, QColor, QFont, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
+    QButtonGroup,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -260,11 +261,23 @@ class SettingsDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Settings")
         self.setMinimumWidth(380)
-        self.theme_combo = QComboBox()
-        self.theme_combo.addItem("Dark", "dark")
-        self.theme_combo.addItem("Light", "light")
-        idx = self.theme_combo.findData(theme_mode)
-        self.theme_combo.setCurrentIndex(idx if idx >= 0 else 0)
+        segmented = QWidget()
+        segmented.setObjectName("segmentedBar")
+        seg_row = QHBoxLayout(segmented)
+        seg_row.setContentsMargins(2, 2, 2, 2)
+        seg_row.setSpacing(2)
+        self._theme_group = QButtonGroup(self)
+        self._theme_group.setExclusive(True)
+        for label, mode in (("Dark", "dark"), ("Light", "light")):
+            btn = QToolButton()
+            btn.setText(label)
+            btn.setCheckable(True)
+            btn.setProperty("segmented", True)
+            btn.setProperty("mode", mode)
+            btn.setChecked(mode == theme_mode)
+            self._theme_group.addButton(btn)
+            seg_row.addWidget(btn)
+        self.theme_bar = segmented
         self.idle_spin = QSpinBox()
         self.idle_spin.setRange(1, 120)
         self.idle_spin.setSuffix(" minutes")
@@ -273,7 +286,7 @@ class SettingsDialog(QDialog):
         self.autosubmit_check.setChecked(auto_submit)
         layout = QVBoxLayout(self)
         form = QFormLayout()
-        form.addRow("Theme:", self.theme_combo)
+        form.addRow("Theme:", self.theme_bar)
         form.addRow("Lock after idle:", self.idle_spin)
         layout.addLayout(form)
         layout.addWidget(self.autosubmit_check)
@@ -295,7 +308,50 @@ class SettingsDialog(QDialog):
 
     @property
     def theme_mode(self) -> str:
-        return str(self.theme_combo.currentData() or "dark")
+        for btn in self._theme_group.buttons():
+            if btn.isChecked():
+                return str(btn.property("mode") or "dark")
+        return "dark"
+
+
+class MunicipalityEditDialog(QDialog):
+    """Pick one of a municipality's logins to edit its saved credentials."""
+
+    def __init__(self, municipality: str, records: list[LoginRecord], parent=None):
+        super().__init__(parent)
+        self.chosen_id: str | None = None
+        self.setWindowTitle(f"Edit logins — {municipality or 'Municipality'}")
+        self.setMinimumWidth(440)
+        layout = QVBoxLayout(self)
+        heading = QLabel("Choose a login to edit")
+        heading.setObjectName("heading")
+        layout.addWidget(heading)
+        hint = QLabel("Usernames and passwords are never shown here — "
+                      "open a login to edit its saved credentials.")
+        hint.setObjectName("muted")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        for record in records:
+            creds = []
+            creds.append(record.username if record.username else "no username saved")
+            creds.append("password saved" if record.password else "no password saved")
+            if record.link:
+                creds.append(record.link)
+            button = QPushButton(f"{record.name}   ·   " + "   ·   ".join(creds))
+            button.setToolTip(f"Edit {record.name}")
+            button.clicked.connect(
+                lambda *_, rid=record.id: self._choose(rid))
+            layout.addWidget(button)
+        cancel = QPushButton("Cancel")
+        cancel.clicked.connect(self.reject)
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        buttons.addWidget(cancel)
+        layout.addLayout(buttons)
+
+    def _choose(self, record_id: str) -> None:
+        self.chosen_id = record_id
+        self.accept()
 
 
 class RecordDialog(QDialog):
@@ -430,7 +486,7 @@ class MainWindow(QMainWindow):
         self._search_timer.timeout.connect(self._refresh)
 
         self.setWindowTitle("Portal Launcher")
-        self.resize(1120, 560)  # wide enough for the full toolbar at first run
+        self.resize(1180, 560)  # wide enough for the full toolbar at first run
         self._build_ui()
         geometry = settings.value("geometry")
         if geometry:
@@ -495,7 +551,8 @@ class MainWindow(QMainWindow):
         self.table.setShowGrid(False)
         self.table.setAlternatingRowColors(True)
         self.table.verticalHeader().setVisible(False)
-        self.table.verticalHeader().setDefaultSectionSize(48)
+        self.table.verticalHeader().setDefaultSectionSize(46)
+        self.table.viewport().setMouseTracking(True)  # enables row hover highlight
         self.table.setWordWrap(False)
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.setColumnWidth(0, 240)
@@ -587,7 +644,7 @@ class MainWindow(QMainWindow):
         password_act.triggered.connect(self._change_master_password)
         settings_act = QAction("Settings…", self)
         settings_act.triggered.connect(self._open_settings)
-        close_act = QAction("Close all windows", self)
+        close_act = QAction("Close all", self)
         close_act.setIcon(theme_icon("close"))
         close_act.setToolTip("Close every open portal window")
         close_act.triggered.connect(self._close_all_windows)
@@ -780,6 +837,17 @@ class MainWindow(QMainWindow):
                 lambda *_, recs=tuple(records), muni=municipality:
                 self._close_windows_for(recs, muni))
             layout.addWidget(close_btn)
+
+        edit_btn = QToolButton()
+        edit_btn.setObjectName("loginBtn")
+        edit_btn.setText("Edit")
+        edit_btn.setToolTip(
+            f"Edit saved logins for {municipality}" if municipality
+            else "Edit saved logins for this municipality")
+        edit_btn.clicked.connect(
+            lambda *_, recs=tuple(records), muni=municipality:
+            self._edit_municipality(recs, muni))
+        layout.addWidget(edit_btn)
         layout.addStretch(1)
         return holder
 
@@ -913,6 +981,15 @@ class MainWindow(QMainWindow):
             return
         window = self._spawn(record)
         window.showMaximized()  # single login: fill the screen
+
+    def _edit_municipality(self, records, municipality: str = "") -> None:
+        """Chooser first, then the existing per-login editor for the pick."""
+        chooser = MunicipalityEditDialog(municipality, list(records), self)
+        if chooser.exec() != QDialog.DialogCode.Accepted or not chooser.chosen_id:
+            return
+        record = self.vault.get(chooser.chosen_id)
+        if record is not None:
+            self._edit_record(record)
 
     def _close_windows_for(self, records, municipality: str = "") -> None:
         """Close every open portal window belonging to these records."""

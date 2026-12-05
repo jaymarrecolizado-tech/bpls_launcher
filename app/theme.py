@@ -16,27 +16,27 @@ from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap, QPalette
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QApplication
 
-# -- palette -----------------------------------------------------------
-ACCENT = "#3FB68B"
-ACCENT_HOVER = "#4CC79A"
-ACCENT_PRESSED = "#349E79"
-ACCENT_DIM = "#7CC7A8"  # accent-tinted text (links), readable on the dark base
-ON_ACCENT = "#0E1412"   # text on accent fills
+# -- palette (macOS-inspired: system blue accent, hairline borders) ----------
+ACCENT = "#0A84FF"
+ACCENT_HOVER = "#2A95FF"
+ACCENT_PRESSED = "#0066D6"
+ACCENT_DIM = "#64B5FF"  # accent-tinted text, readable on the dark base
+ON_ACCENT = "#FFFFFF"   # text on accent fills
 
-WINDOW_BG = "#15171C"
-SURFACE = "#1B1E24"      # inputs, table base
-SURFACE_ALT = "#191C22"  # alternating rows
-SURFACE_2 = "#23272F"    # buttons, menus, hover fill
-SURFACE_3 = "#2A2F39"    # pressed fill, scrollbar handle
-BORDER = "#2A2F39"
-TEXT = "#E7EAEE"
-TEXT_MUTED = "#9AA3B2"
-TEXT_FAINT = "#6B7280"
-SELECT_TINT = "rgba(63, 182, 139, 0.16)"
+WINDOW_BG = "#1C1C1E"
+SURFACE = "#2C2C2E"      # inputs, table base
+SURFACE_ALT = "#242426"  # alternating rows, toolbar
+SURFACE_2 = "#3A3A3C"    # buttons, menus
+SURFACE_3 = "#48484A"    # pressed fill, scrollbar handle
+BORDER = "#38383A"
+TEXT = "#F5F5F7"
+TEXT_MUTED = "#AEAEB2"
+TEXT_FAINT = "#8E8E93"
+SELECT_TINT = "rgba(10, 132, 255, 0.18)"
 
-ICON_COLOR = "#C4CAD3"
+ICON_COLOR = "#E8E8EA"
 
-FONT_STACK = "'Segoe UI Variable Text', 'Segoe UI', 'Helvetica Neue', Arial, sans-serif"
+FONT_STACK = "'-apple-system', 'SF Pro Text', 'Segoe UI Variable Text', 'Segoe UI', 'Helvetica Neue', Arial, sans-serif"
 
 # Full palettes: every stylesheet placeholder is supplied from one of these.
 DARK = {
@@ -46,16 +46,18 @@ DARK = {
     "SURFACE_2": SURFACE_2, "SURFACE_3": SURFACE_3, "BORDER": BORDER,
     "TEXT": TEXT, "TEXT_MUTED": TEXT_MUTED, "TEXT_FAINT": TEXT_FAINT,
     "SELECT_TINT": SELECT_TINT, "ICON_COLOR": ICON_COLOR,
-    "HOVER_BG": "#2E333D", "HOVER_BORDER": "#39404D",
+    "HOVER_BG": "#48484A", "HOVER_BORDER": "#5A5A5E",
+    "TOOLBAR_BG": "#242426", "SEGMENTED_ON": "#48484A",
 }
 LIGHT = {
-    "ACCENT": ACCENT, "ACCENT_HOVER": "#35A67C", "ACCENT_PRESSED": "#2C8F69",
-    "ACCENT_DIM": "#177245", "ON_ACCENT": ON_ACCENT,
-    "WINDOW_BG": "#F3F4F6", "SURFACE": "#FFFFFF", "SURFACE_ALT": "#ECEEF1",
-    "SURFACE_2": "#E5E8ED", "SURFACE_3": "#D3D9E1", "BORDER": "#D3D8DF",
-    "TEXT": "#171A1F", "TEXT_MUTED": "#5B6472", "TEXT_FAINT": "#8A93A3",
-    "SELECT_TINT": "rgba(63, 182, 139, 0.20)", "ICON_COLOR": "#3C4450",
-    "HOVER_BG": "#D8DEE6", "HOVER_BORDER": "#AEB9C6",
+    "ACCENT": "#0071E3", "ACCENT_HOVER": "#0A84FF", "ACCENT_PRESSED": "#0060D0",
+    "ACCENT_DIM": "#0066CC", "ON_ACCENT": "#FFFFFF",
+    "WINDOW_BG": "#ECECEC", "SURFACE": "#FFFFFF", "SURFACE_ALT": "#F5F5F7",
+    "SURFACE_2": "#E8E8EA", "SURFACE_3": "#DCDCE0", "BORDER": "#D8D8DC",
+    "TEXT": "#1D1D1F", "TEXT_MUTED": "#6E6E73", "TEXT_FAINT": "#AEAEB2",
+    "SELECT_TINT": "rgba(0, 113, 227, 0.14)", "ICON_COLOR": "#3A3A3C",
+    "HOVER_BG": "#DCDEE2", "HOVER_BORDER": "#C4C4C8",
+    "TOOLBAR_BG": "#F5F5F7", "SEGMENTED_ON": "#FFFFFF",
 }
 
 _ACTIVE = dict(DARK)
@@ -70,13 +72,14 @@ _THEME_TEMPLATE = string.Template("""
 * { font-family: $FONT_STACK; outline: none; }
 
 QDialog, QMainWindow, QMessageBox { background: $WINDOW_BG; }
+QDialog { border-radius: 12px; }
 
 QLabel { color: $TEXT; background: transparent; }
-QLabel#heading { font-size: 17px; font-weight: 600; }
-QLabel#muted { color: $TEXT_MUTED; }
+QLabel#heading { font-size: 19px; font-weight: 700; }
+QLabel#muted { color: $TEXT_MUTED; font-size: 12px; }
 QLabel#tinyhint { color: $TEXT_FAINT; font-size: 11px; }
 
-QLineEdit, QPlainTextEdit, QComboBox {
+QLineEdit, QPlainTextEdit, QComboBox, QSpinBox {
     background: $SURFACE;
     border: 1px solid $BORDER;
     border-radius: 8px;
@@ -85,7 +88,7 @@ QLineEdit, QPlainTextEdit, QComboBox {
     selection-background-color: $ACCENT;
     selection-color: $ON_ACCENT;
 }
-QLineEdit:focus, QPlainTextEdit:focus, QComboBox:focus { border-color: $ACCENT; }
+QLineEdit:focus, QPlainTextEdit:focus, QComboBox:focus, QSpinBox:focus { border-color: $ACCENT; }
 QLineEdit:disabled, QComboBox:disabled { color: $TEXT_FAINT; }
 QLineEdit:hover, QComboBox:hover { border-color: $HOVER_BORDER; }
 
@@ -93,8 +96,9 @@ QPushButton {
     background: $SURFACE_2;
     border: 1px solid $BORDER;
     border-radius: 8px;
-    padding: 6px 14px;
+    padding: 6px 16px;
     color: $TEXT;
+    font-weight: 500;
 }
 QPushButton:hover { background: $HOVER_BG; border-color: $HOVER_BORDER; }
 QPushButton:pressed { background: $SURFACE_3; }
@@ -116,17 +120,17 @@ QPushButton[variant="ghost"] {
 QPushButton[variant="ghost"]:hover { background: $SURFACE_2; color: $TEXT; }
 
 QToolBar {
-    background: $WINDOW_BG;
+    background: $TOOLBAR_BG;
     border: 0;
     border-bottom: 1px solid $BORDER;
-    padding: 5px 8px;
-    spacing: 2px;
+    padding: 6px 10px;
+    spacing: 4px;
 }
 QToolButton {
     background: transparent;
     border: 0;
-    border-radius: 8px;
-    padding: 6px 10px;
+    border-radius: 7px;
+    padding: 5px 10px;
     color: $TEXT_MUTED;
     font-weight: 500;
 }
@@ -134,10 +138,10 @@ QToolButton:hover { background: $SURFACE_2; color: $TEXT; }
 QToolButton:pressed { background: $SURFACE_3; color: $TEXT; }
 QToolButton:disabled { color: $TEXT_FAINT; }
 QToolButton#loginBtn {
-    background: $SURFACE_2;
+    background: $SURFACE;
     border: 1px solid $BORDER;
-    border-radius: 13px;
-    padding: 4px 14px;
+    border-radius: 15px;
+    padding: 5px 14px;
     color: $TEXT;
     font-weight: 500;
 }
@@ -150,15 +154,16 @@ QTableView {
     border: 0;
     color: $TEXT;
 }
-QTableView::item { padding: 8px 12px; border: 0; }
+QTableView::item { padding: 10px 12px; border: 0; }
+QTableView::item:hover { background: $HOVER_BG; }
 QTableView::item:selected { background: $SELECT_TINT; color: $TEXT; }
-QTableView::indicator {
-    width: 15px; height: 15px;
-    border: 1px solid $BORDER; border-radius: 4px;
+QTableView::indicator, QCheckBox::indicator {
+    width: 16px; height: 16px;
+    border: 1px solid $BORDER; border-radius: 5px;
     background: $SURFACE;
 }
-QTableView::indicator:hover { border-color: $ACCENT; }
-QTableView::indicator:checked {
+QTableView::indicator:hover, QCheckBox::indicator:hover { border-color: $ACCENT; }
+QTableView::indicator:checked, QCheckBox::indicator:checked {
     background: $ACCENT; border-color: $ACCENT;
     image: url($CHECK_IMAGE);
 }
@@ -166,7 +171,7 @@ QTableView::indicator:checked {
 QHeaderView { background: transparent; }
 QHeaderView::section {
     background: transparent;
-    color: $TEXT_MUTED;
+    color: $TEXT_FAINT;
     border: 0;
     border-bottom: 1px solid $BORDER;
     padding: 8px 12px;
@@ -177,31 +182,31 @@ QHeaderView::section {
 QMenu {
     background: $SURFACE_2;
     border: 1px solid $BORDER;
-    border-radius: 10px;
+    border-radius: 12px;
     padding: 6px;
 }
 QMenu::item { padding: 6px 26px 6px 12px; border-radius: 6px; color: $TEXT; }
-QMenu::item:selected { background: $SURFACE_3; }
+QMenu::item:selected { background: $ACCENT; color: $ON_ACCENT; }
 QMenu::separator { height: 1px; background: $BORDER; margin: 6px 4px; }
 
 QComboBox QAbstractItemView {
     background: $SURFACE_2;
     border: 1px solid $BORDER;
-    border-radius: 8px;
-    padding: 4px;
+    border-radius: 10px;
+    padding: 5px;
     color: $TEXT;
     selection-background-color: $SURFACE_3;
     selection-color: $TEXT;
 }
 
-QStatusBar { background: transparent; color: $TEXT_MUTED; border-top: 1px solid $BORDER; }
+QStatusBar { background: transparent; color: $TEXT_MUTED; border-top: 1px solid $BORDER; font-size: 12px; }
 QStatusBar::item { border: 0; }
 
-QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; }
-QScrollBar::handle:vertical { background: $SURFACE_3; border-radius: 5px; min-height: 30px; }
+QScrollBar:vertical { background: transparent; width: 9px; margin: 2px; }
+QScrollBar::handle:vertical { background: $SURFACE_3; border-radius: 4px; min-height: 30px; }
 QScrollBar::handle:vertical:hover { background: $HOVER_BORDER; }
-QScrollBar:horizontal { background: transparent; height: 10px; margin: 2px; }
-QScrollBar::handle:horizontal { background: $SURFACE_3; border-radius: 5px; min-width: 30px; }
+QScrollBar:horizontal { background: transparent; height: 9px; margin: 2px; }
+QScrollBar::handle:horizontal { background: $SURFACE_3; border-radius: 4px; min-width: 30px; }
 QScrollBar::handle:horizontal:hover { background: $HOVER_BORDER; }
 QScrollBar::add-line, QScrollBar::sub-line { height: 0; width: 0; }
 QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
@@ -218,8 +223,25 @@ QToolTip {
     color: $TEXT;
     border: 1px solid $BORDER;
     padding: 4px 8px;
-    border-radius: 6px;
+    border-radius: 8px;
 }
+
+/* Segmented control (Settings theme picker) */
+QWidget#segmentedBar {
+    background: $SURFACE_ALT;
+    border: 1px solid $BORDER;
+    border-radius: 9px;
+}
+QToolButton[segmented="true"] {
+    background: transparent;
+    border: 0;
+    border-radius: 7px;
+    padding: 4px 18px;
+    color: $TEXT_MUTED;
+    font-weight: 500;
+}
+QToolButton[segmented="true"]:hover { color: $TEXT; }
+QToolButton[segmented="true"]:checked { background: $SEGMENTED_ON; color: $TEXT; }
 """)
 
 
@@ -229,7 +251,7 @@ def _checkbox_image() -> str:
     directory = os.path.join(
         QStandardPaths.writableLocation(QStandardPaths.StandardLocation.TempLocation),
         "portal-launcher")
-    path = os.path.join(directory, "checkbox-checked.png")
+    path = os.path.join(directory, "checkbox-checked-v2.png")
     try:
         os.makedirs(directory, exist_ok=True)
         if not os.path.exists(path):
