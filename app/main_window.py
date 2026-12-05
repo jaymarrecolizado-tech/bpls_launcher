@@ -253,12 +253,18 @@ class ChangePasswordDialog(QDialog):
 
 
 class SettingsDialog(QDialog):
-    """Idle-lock timeout and autofill behavior."""
+    """Idle-lock timeout, autofill behavior, and appearance."""
 
-    def __init__(self, idle_seconds: int, auto_submit: bool, parent=None):
+    def __init__(self, idle_seconds: int, auto_submit: bool, parent=None,
+                 theme_mode: str = "dark"):
         super().__init__(parent)
         self.setWindowTitle("Settings")
         self.setMinimumWidth(380)
+        self.theme_combo = QComboBox()
+        self.theme_combo.addItem("Dark", "dark")
+        self.theme_combo.addItem("Light", "light")
+        idx = self.theme_combo.findData(theme_mode)
+        self.theme_combo.setCurrentIndex(idx if idx >= 0 else 0)
         self.idle_spin = QSpinBox()
         self.idle_spin.setRange(1, 120)
         self.idle_spin.setSuffix(" minutes")
@@ -267,6 +273,7 @@ class SettingsDialog(QDialog):
         self.autosubmit_check.setChecked(auto_submit)
         layout = QVBoxLayout(self)
         form = QFormLayout()
+        form.addRow("Theme:", self.theme_combo)
         form.addRow("Lock after idle:", self.idle_spin)
         layout.addLayout(form)
         layout.addWidget(self.autosubmit_check)
@@ -285,6 +292,10 @@ class SettingsDialog(QDialog):
     @property
     def idle_seconds(self) -> int:
         return self.idle_spin.value() * 60
+
+    @property
+    def theme_mode(self) -> str:
+        return str(self.theme_combo.currentData() or "dark")
 
 
 class RecordDialog(QDialog):
@@ -407,6 +418,10 @@ class MainWindow(QMainWindow):
         settings = QSettings(self)
         self._idle_seconds = int(settings.value("idle_seconds", IDLE_LOCK_SECONDS))
         self._auto_submit = settings.value("auto_submit", True, type=bool)
+        self._theme_mode = str(settings.value("theme", "dark") or "dark").lower()
+        if self._theme_mode not in ("dark", "light"):
+            self._theme_mode = "dark"
+        self._toolbar_icons: list[tuple[QAction, str]] = []
 
         # Debounce search typing instead of rebuilding the table per keystroke.
         self._search_timer = QTimer(self)
@@ -456,8 +471,9 @@ class MainWindow(QMainWindow):
         self.search.setPlaceholderText("Search municipality, province or login…")
         self.search.setClearButtonEnabled(True)
         self.search.setMinimumWidth(320)
-        self.search.addAction(
-            theme_icon("search", TEXT_MUTED), QLineEdit.ActionPosition.LeadingPosition)
+        self._search_action = self.search.addAction(
+            theme_icon("search", theme.current_palette()["TEXT_MUTED"]),
+            QLineEdit.ActionPosition.LeadingPosition)
         self.search.textChanged.connect(lambda _text: self._search_timer.start())
         self.cat_filter = QComboBox()
         self.cat_filter.addItem("All categories")
@@ -585,6 +601,12 @@ class MainWindow(QMainWindow):
         toolbar.addAction(settings_act)
         toolbar.addAction(close_act)
         toolbar.addAction(lock_act)
+        self._toolbar_icons = [
+            (add_act, "add"), (launch_act, "grid"), (import_act, "import"),
+            (export_act, "export"), (template_act, "template"),
+            (password_act, "key"), (close_act, "close"), (lock_act, "lock"),
+        ]
+        self._recolor_icons()
 
         self.statusBar().showMessage(
             "Buttons open single logins · double-click a row or tick one and "
@@ -693,7 +715,8 @@ class MainWindow(QMainWindow):
             muni_font.setWeight(QFont.Weight.DemiBold)
             muni_item.setFont(muni_font)
             prov_item = QTableWidgetItem(group["province"] or "—")
-            prov_item.setForeground(QBrush(QColor(TEXT_MUTED)))
+            prov_item.setForeground(
+                QBrush(QColor(theme.current_palette()["TEXT_MUTED"])))
             self.table.setItem(row, 0, muni_item)
             self.table.setItem(row, 1, prov_item)
             self.table.setCellWidget(
@@ -1162,14 +1185,31 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(
                 "Master password changed. Your logins were re-encrypted.", 8000)
 
+    def _recolor_icons(self) -> None:
+        pal = theme.current_palette()
+        for action, name in self._toolbar_icons:
+            action.setIcon(theme_icon(name, pal["ICON_COLOR"]))
+        if hasattr(self, "_search_action"):
+            self._search_action.setIcon(theme_icon("search", pal["TEXT_MUTED"]))
+
+    def _set_theme(self, mode: str) -> None:
+        self._theme_mode = "light" if str(mode).lower() == "light" else "dark"
+        theme.apply_theme(self.app, self._theme_mode)
+        QSettings(self).setValue("theme", self._theme_mode)
+        self._recolor_icons()
+        self._refresh()
+
     def _open_settings(self) -> None:
-        dialog = SettingsDialog(self._idle_seconds, self._auto_submit, self)
+        dialog = SettingsDialog(self._idle_seconds, self._auto_submit, self,
+                                theme_mode=self._theme_mode)
         if dialog.exec() == QDialog.DialogCode.Accepted:
             self._idle_seconds = dialog.idle_seconds
             self._auto_submit = dialog.autosubmit_check.isChecked()
             settings = QSettings(self)
             settings.setValue("idle_seconds", self._idle_seconds)
             settings.setValue("auto_submit", self._auto_submit)
+            if dialog.theme_mode != self._theme_mode:
+                self._set_theme(dialog.theme_mode)
             self.statusBar().showMessage(
                 "Settings saved. Auto-submit applies to windows opened from now on.",
                 8000)

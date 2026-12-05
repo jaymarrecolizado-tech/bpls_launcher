@@ -18,10 +18,12 @@ def main() -> int:
     app.setApplicationName("Portal Launcher")
     app.setOrganizationName("jayre-local")
 
+    from PySide6.QtCore import QSettings
+
     from app.theme import app_icon, apply_theme
 
     app.setWindowIcon(app_icon())
-    apply_theme(app)
+    apply_theme(app, QSettings().value("theme", "dark"))
 
     from app.main_window import run_app
     return run_app(app)

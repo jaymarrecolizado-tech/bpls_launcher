@@ -1,16 +1,18 @@
-"""Look and feel: Fusion style + dark palette, the stylesheet, and the icon set.
+"""Look and feel: Fusion style + dark/light palettes, stylesheet, and icons.
 
 One accent color (emerald - reads as "connected / go") carries the whole UI;
-everything else is quiet near-black surfaces with a clear text hierarchy.
-Icons are small stroke SVGs rendered at runtime, so there are no binary assets.
+surfaces and text hierarchy come from the active palette (dark by default,
+light selectable in Settings). Icons are small stroke SVGs rendered at
+runtime, so there are no binary assets.
 """
 from __future__ import annotations
 
+import os
 import string
 from functools import lru_cache
 
-from PySide6.QtCore import QByteArray, Qt
-from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap, QPalette
+from PySide6.QtCore import QByteArray, QStandardPaths, Qt
+from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap, QPalette
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QApplication
 
@@ -36,7 +38,35 @@ ICON_COLOR = "#C4CAD3"
 
 FONT_STACK = "'Segoe UI Variable Text', 'Segoe UI', 'Helvetica Neue', Arial, sans-serif"
 
-STYLESHEET = string.Template("""
+# Full palettes: every stylesheet placeholder is supplied from one of these.
+DARK = {
+    "ACCENT": ACCENT, "ACCENT_HOVER": ACCENT_HOVER, "ACCENT_PRESSED": ACCENT_PRESSED,
+    "ACCENT_DIM": ACCENT_DIM, "ON_ACCENT": ON_ACCENT,
+    "WINDOW_BG": WINDOW_BG, "SURFACE": SURFACE, "SURFACE_ALT": SURFACE_ALT,
+    "SURFACE_2": SURFACE_2, "SURFACE_3": SURFACE_3, "BORDER": BORDER,
+    "TEXT": TEXT, "TEXT_MUTED": TEXT_MUTED, "TEXT_FAINT": TEXT_FAINT,
+    "SELECT_TINT": SELECT_TINT, "ICON_COLOR": ICON_COLOR,
+    "HOVER_BG": "#2E333D", "HOVER_BORDER": "#39404D",
+}
+LIGHT = {
+    "ACCENT": ACCENT, "ACCENT_HOVER": "#35A67C", "ACCENT_PRESSED": "#2C8F69",
+    "ACCENT_DIM": "#177245", "ON_ACCENT": ON_ACCENT,
+    "WINDOW_BG": "#F3F4F6", "SURFACE": "#FFFFFF", "SURFACE_ALT": "#ECEEF1",
+    "SURFACE_2": "#E5E8ED", "SURFACE_3": "#D3D9E1", "BORDER": "#D3D8DF",
+    "TEXT": "#171A1F", "TEXT_MUTED": "#5B6472", "TEXT_FAINT": "#8A93A3",
+    "SELECT_TINT": "rgba(63, 182, 139, 0.20)", "ICON_COLOR": "#3C4450",
+    "HOVER_BG": "#D8DEE6", "HOVER_BORDER": "#AEB9C6",
+}
+
+_ACTIVE = dict(DARK)
+
+
+def current_palette() -> dict:
+    """The palette most recently applied; icon/text colors should come from here."""
+    return _ACTIVE
+
+
+_THEME_TEMPLATE = string.Template("""
 * { font-family: $FONT_STACK; outline: none; }
 
 QDialog, QMainWindow, QMessageBox { background: $WINDOW_BG; }
@@ -57,7 +87,7 @@ QLineEdit, QPlainTextEdit, QComboBox {
 }
 QLineEdit:focus, QPlainTextEdit:focus, QComboBox:focus { border-color: $ACCENT; }
 QLineEdit:disabled, QComboBox:disabled { color: $TEXT_FAINT; }
-QLineEdit:hover, QComboBox:hover { border-color: #39404D; }
+QLineEdit:hover, QComboBox:hover { border-color: $HOVER_BORDER; }
 
 QPushButton {
     background: $SURFACE_2;
@@ -66,7 +96,7 @@ QPushButton {
     padding: 6px 14px;
     color: $TEXT;
 }
-QPushButton:hover { background: #2E333D; border-color: #39404D; }
+QPushButton:hover { background: $HOVER_BG; border-color: $HOVER_BORDER; }
 QPushButton:pressed { background: $SURFACE_3; }
 QPushButton:disabled { color: $TEXT_FAINT; background: $SURFACE; border-color: $BORDER; }
 QPushButton[variant="primary"] {
@@ -111,7 +141,7 @@ QToolButton#loginBtn {
     color: $TEXT;
     font-weight: 500;
 }
-QToolButton#loginBtn:hover { background: #2E333D; border-color: $ACCENT; color: $ACCENT_DIM; }
+QToolButton#loginBtn:hover { background: $HOVER_BG; border-color: $ACCENT; color: $ACCENT_DIM; }
 QToolButton#loginBtn:pressed { background: $SURFACE_3; }
 
 QTableView {
@@ -128,7 +158,10 @@ QTableView::indicator {
     background: $SURFACE;
 }
 QTableView::indicator:hover { border-color: $ACCENT; }
-QTableView::indicator:checked { background: $ACCENT; border-color: $ACCENT; }
+QTableView::indicator:checked {
+    background: $ACCENT; border-color: $ACCENT;
+    image: url($CHECK_IMAGE);
+}
 
 QHeaderView { background: transparent; }
 QHeaderView::section {
@@ -166,10 +199,10 @@ QStatusBar::item { border: 0; }
 
 QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; }
 QScrollBar::handle:vertical { background: $SURFACE_3; border-radius: 5px; min-height: 30px; }
-QScrollBar::handle:vertical:hover { background: #39404D; }
+QScrollBar::handle:vertical:hover { background: $HOVER_BORDER; }
 QScrollBar:horizontal { background: transparent; height: 10px; margin: 2px; }
 QScrollBar::handle:horizontal { background: $SURFACE_3; border-radius: 5px; min-width: 30px; }
-QScrollBar::handle:horizontal:hover { background: #39404D; }
+QScrollBar::handle:horizontal:hover { background: $HOVER_BORDER; }
 QScrollBar::add-line, QScrollBar::sub-line { height: 0; width: 0; }
 QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 
@@ -187,49 +220,70 @@ QToolTip {
     padding: 4px 8px;
     border-radius: 6px;
 }
-""").substitute(
-    FONT_STACK=FONT_STACK,
-    WINDOW_BG=WINDOW_BG,
-    SURFACE=SURFACE,
-    SURFACE_ALT=SURFACE_ALT,
-    SURFACE_2=SURFACE_2,
-    SURFACE_3=SURFACE_3,
-    BORDER=BORDER,
-    TEXT=TEXT,
-    TEXT_MUTED=TEXT_MUTED,
-    TEXT_FAINT=TEXT_FAINT,
-    ACCENT=ACCENT,
-    ACCENT_HOVER=ACCENT_HOVER,
-    ACCENT_PRESSED=ACCENT_PRESSED,
-    ACCENT_DIM=ACCENT_DIM,
-    ON_ACCENT=ON_ACCENT,
-    SELECT_TINT=SELECT_TINT,
-)
+""")
 
 
-def apply_theme(app: QApplication) -> None:
-    """Switch the whole application to the Portal Launcher look."""
+@lru_cache(maxsize=1)
+def _checkbox_image() -> str:
+    """Dark checkmark PNG for the ticked indicator (drawn on the accent fill)."""
+    directory = os.path.join(
+        QStandardPaths.writableLocation(QStandardPaths.StandardLocation.TempLocation),
+        "portal-launcher")
+    path = os.path.join(directory, "checkbox-checked.png")
+    try:
+        os.makedirs(directory, exist_ok=True)
+        if not os.path.exists(path):
+            pixmap = QPixmap(15, 15)
+            pixmap.fill(Qt.GlobalColor.transparent)
+            painter = QPainter(pixmap)
+            pen = QPen(QColor(ON_ACCENT))
+            pen.setWidth(2)
+            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+            painter.setPen(pen)
+            painter.drawLine(3, 8, 6, 11)
+            painter.drawLine(6, 11, 12, 4)
+            painter.end()
+            pixmap.save(path, "PNG")
+    except OSError:
+        pass
+    return path.replace("\\", "/")
+
+
+def build_stylesheet(palette: dict) -> str:
+    return _THEME_TEMPLATE.substitute(
+        FONT_STACK=FONT_STACK, CHECK_IMAGE=_checkbox_image(), **palette)
+
+
+STYLESHEET = build_stylesheet(DARK)
+
+
+def apply_theme(app: QApplication, mode: str = "dark") -> None:
+    """Switch the whole application to the Portal Launcher look ("dark" or "light")."""
+    global _ACTIVE
+    pal = LIGHT if str(mode).lower() == "light" else DARK
+    _ACTIVE = dict(pal)
     app.setStyle("Fusion")
     font = app.font()
     font.setPointSize(10)
     app.setFont(font)
 
     palette = QPalette()
-    palette.setColor(QPalette.ColorRole.Window, QColor(WINDOW_BG))
-    palette.setColor(QPalette.ColorRole.WindowText, QColor(TEXT))
-    palette.setColor(QPalette.ColorRole.Base, QColor(SURFACE))
-    palette.setColor(QPalette.ColorRole.AlternateBase, QColor(SURFACE_ALT))
-    palette.setColor(QPalette.ColorRole.Text, QColor(TEXT))
-    palette.setColor(QPalette.ColorRole.Button, QColor(SURFACE))
-    palette.setColor(QPalette.ColorRole.ButtonText, QColor(TEXT))
-    palette.setColor(QPalette.ColorRole.PlaceholderText, QColor(TEXT_FAINT))
-    palette.setColor(QPalette.ColorRole.Highlight, QColor(ACCENT))
-    palette.setColor(QPalette.ColorRole.HighlightedText, QColor(ON_ACCENT))
+    palette.setColor(QPalette.ColorRole.Window, QColor(pal["WINDOW_BG"]))
+    palette.setColor(QPalette.ColorRole.WindowText, QColor(pal["TEXT"]))
+    palette.setColor(QPalette.ColorRole.Base, QColor(pal["SURFACE"]))
+    palette.setColor(QPalette.ColorRole.AlternateBase, QColor(pal["SURFACE_ALT"]))
+    palette.setColor(QPalette.ColorRole.Text, QColor(pal["TEXT"]))
+    palette.setColor(QPalette.ColorRole.Button, QColor(pal["SURFACE"]))
+    palette.setColor(QPalette.ColorRole.ButtonText, QColor(pal["TEXT"]))
+    palette.setColor(QPalette.ColorRole.PlaceholderText, QColor(pal["TEXT_FAINT"]))
+    palette.setColor(QPalette.ColorRole.Highlight, QColor(pal["ACCENT"]))
+    palette.setColor(QPalette.ColorRole.HighlightedText, QColor(pal["ON_ACCENT"]))
     for role in (QPalette.ColorRole.Text, QPalette.ColorRole.ButtonText,
                  QPalette.ColorRole.WindowText):
-        palette.setColor(QPalette.ColorGroup.Disabled, role, QColor(TEXT_FAINT))
+        palette.setColor(QPalette.ColorGroup.Disabled, role, QColor(pal["TEXT_FAINT"]))
     app.setPalette(palette)
-    app.setStyleSheet(STYLESHEET)
+    app.setStyleSheet(build_stylesheet(pal))
 
 
 # -- icons ---------------------------------------------------------------
