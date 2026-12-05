@@ -36,7 +36,7 @@ from .paths import profiles_root
 
 MAX_AUTOFILL_PASSES = 3        # looks at each page before giving up on it
 LATE_RENDER_RETRY_MS = 1500    # single-page apps may render the form late
-LOGIN_CATEGORIES = {"Admin", "BPLO", "Treasury"}  # these always expect a sign-in
+LOGIN_CATEGORIES = {"admin", "bplo", "treasury"}  # these always expect a sign-in
 
 
 def _persistent_cookies():
@@ -126,7 +126,8 @@ class BrowserWindow(QMainWindow):
         # once - so a wrong saved password cannot turn into repeated failed
         # sign-ins (and an account lockout).
         self._armed = bool(record.link) and (
-            record.has_credentials or record.category in LOGIN_CATEGORIES)
+            record.has_credentials
+            or record.category.strip().lower() in LOGIN_CATEGORIES)
         self._passes = 0          # looks at the current page so far
         self._begun_seq = -1      # page sequence the current looks belong to
         self._submitted = False
@@ -182,7 +183,8 @@ class BrowserWindow(QMainWindow):
         nav.setMovable(False)
         for label, slot in (("Back", self.view.back), ("Forward", self.view.forward),
                             ("Reload", self.view.reload),
-                            ("Home", lambda: self.view.load(QUrl(self.record.link)))):
+                            ("Home", lambda: self.view.load(QUrl(self.record.link))),
+                            ("Autofill", self._manual_autofill)):
             act = QAction(label, self)
             act.triggered.connect(slot)
             nav.addAction(act)
@@ -197,6 +199,10 @@ class BrowserWindow(QMainWindow):
         page.loadProgress.connect(self._on_progress)
 
         self.view.load(QUrl(record.link))
+        if not self._armed and record.category.strip().lower() in LOGIN_CATEGORIES:
+            self.statusBar().showMessage(
+                "Autofill is off for this login: no saved username/password yet. "
+                "Add them via Edit in Portal Launcher, then press Autofill here.", 0)
 
     # -- navigation / downloads ----------------------------------------
     def _sync_address(self, url: QUrl) -> None:
@@ -247,10 +253,21 @@ class BrowserWindow(QMainWindow):
             self.progress.show()
 
     def _disarm(self, message: str) -> None:
-        """Stop autofilling in this window; say why in the status bar."""
+        """Stop autofilling in this window; say why in the status bar (stays until next event)."""
         self._armed = False
         if message and not self._closed:
-            self.statusBar().showMessage(message, 10000)
+            self.statusBar().showMessage(message, 0)
+
+    def _manual_autofill(self) -> None:
+        """User pressed Autofill: re-arm and look at the current page again."""
+        if self._closed:
+            return
+        self._armed = True
+        self._submitted = False
+        self._passes = 0
+        self._hops_left = 1
+        self.statusBar().showMessage("Autofill: looking for a sign-in form on this page…", 0)
+        self._look_at_page()
 
     def _begin_page_look(self) -> None:
         """Start looking at the page that just loaded (once per page)."""
