@@ -8,6 +8,7 @@ portal with nothing to type.
 from __future__ import annotations
 
 import os
+from datetime import datetime
 from pathlib import Path
 from typing import Callable
 from urllib.parse import urlparse
@@ -32,11 +33,23 @@ from .autofill import (
     parse_result,
 )
 from .models import LoginRecord
-from .paths import profiles_root
+from .paths import data_dir, profiles_root
 
-MAX_AUTOFILL_PASSES = 3        # looks at each page before giving up on it
+MAX_AUTOFILL_PASSES = 6        # looks at each page before giving up on it
 LATE_RENDER_RETRY_MS = 1500    # single-page apps may render the form late
 LOGIN_CATEGORIES = {"admin", "bplo", "treasury"}  # these always expect a sign-in
+
+
+def _log(record: LoginRecord, message: str) -> None:
+    """Append a diagnostic line (never credential values) to autofill.log."""
+    try:
+        path = os.path.join(data_dir(), "autofill.log")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        stamp = datetime.now().strftime("%H:%M:%S")
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(f"{stamp} [{record.name}] {message}\n")
+    except OSError:
+        pass
 
 
 def _persistent_cookies():
@@ -199,6 +212,9 @@ class BrowserWindow(QMainWindow):
         page.loadProgress.connect(self._on_progress)
 
         self.view.load(QUrl(record.link))
+        _log(record, f"open link={record.link!r} category={record.category!r} "
+                     f"has_user={bool(record.username)} has_pass={bool(record.password)} "
+                     f"armed={self._armed} auto_submit={auto_submit}")
         if not self._armed and record.category.strip().lower() in LOGIN_CATEGORIES:
             self.statusBar().showMessage(
                 "Autofill is off for this login: no saved username/password yet. "
@@ -233,6 +249,11 @@ class BrowserWindow(QMainWindow):
     def _on_load_started(self) -> None:
         # A new page invalidates whatever was still pending for the old one.
         self._seq += 1
+        # Re-arm per page (redirects/intermediate pages must not permanently
+        # disarm autofill): the JS host check still restricts typing to the
+        # saved site, and _submitted latches so we never submit twice.
+        if not self._submitted and self._current_record().has_credentials:
+            self._armed = True
 
     def _on_load_finished(self, ok: bool) -> None:
         self.progress.setValue(100)
@@ -255,6 +276,7 @@ class BrowserWindow(QMainWindow):
     def _disarm(self, message: str) -> None:
         """Stop autofilling in this window; say why in the status bar (stays until next event)."""
         self._armed = False
+        _log(self.record, f"disarm: {message or '(silent)'}")
         if message and not self._closed:
             self.statusBar().showMessage(message, 0)
 
@@ -266,6 +288,7 @@ class BrowserWindow(QMainWindow):
         self._submitted = False
         self._passes = 0
         self._hops_left = 1
+        _log(self.record, "manual Autofill pressed")
         self.statusBar().showMessage("Autofill: looking for a sign-in form on this page…", 0)
         self._look_at_page()
 
@@ -301,6 +324,7 @@ class BrowserWindow(QMainWindow):
         result = parse_result(raw)
         if not result:
             return  # the page went away mid-run; whatever replaced it reports on its own
+        _log(self.record, f"fill result pass={self._passes} {result}")
         if result.get("skipped"):
             if result.get("reason") == "different site":
                 self._disarm("This page is on a different site than the saved link, so "
@@ -339,6 +363,7 @@ class BrowserWindow(QMainWindow):
         result = parse_result(raw)
         if not result:
             return
+        _log(self.record, f"login-link search pass={self._passes} minimum={minimum} {result}")
         url = ""
         if result.get("found") and int(result.get("score") or 0) >= minimum:
             url = result.get("url") or ""
