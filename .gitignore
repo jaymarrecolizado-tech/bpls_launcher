@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.pyc
+build/
+dist/
+*.egg-info/
+# Live probing artifacts and GUI screenshots (not fixtures)
+probes/
+tests/*.png
+# Local vault data / backups, never commit secrets
+*.plv
+*.plv.bak
+.vault-*
