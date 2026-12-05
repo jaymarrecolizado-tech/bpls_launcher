@@ -246,6 +246,7 @@ _PATHS: dict[str, str] = {
     "search": '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>',
     "grid": '<rect x="3.5" y="3.5" width="7.5" height="8" rx="1.2"/><rect x="13" y="3.5" width="7.5" height="8" rx="1.2"/><rect x="3.5" y="14.5" width="17" height="5.5" rx="1.2"/>',
     "key": '<circle cx="8" cy="12" r="3.6"/><path d="M11.6 12H20M17 12v3M20 12v2.2"/>',
+    "close": '<path d="M6 6l12 12M18 6L6 18"/>',
 }
 
 

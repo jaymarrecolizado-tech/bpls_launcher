@@ -571,6 +571,10 @@ class MainWindow(QMainWindow):
         password_act.triggered.connect(self._change_master_password)
         settings_act = QAction("Settings…", self)
         settings_act.triggered.connect(self._open_settings)
+        close_act = QAction("Close all windows", self)
+        close_act.setIcon(theme_icon("close"))
+        close_act.setToolTip("Close every open portal window")
+        close_act.triggered.connect(self._close_all_windows)
         toolbar.addAction(add_act)
         toolbar.addAction(launch_act)
         toolbar.addSeparator()
@@ -579,6 +583,7 @@ class MainWindow(QMainWindow):
         toolbar.addSeparator()
         toolbar.addAction(password_act)
         toolbar.addAction(settings_act)
+        toolbar.addAction(close_act)
         toolbar.addAction(lock_act)
 
         self.statusBar().showMessage(
@@ -691,12 +696,13 @@ class MainWindow(QMainWindow):
             prov_item.setForeground(QBrush(QColor(TEXT_MUTED)))
             self.table.setItem(row, 0, muni_item)
             self.table.setItem(row, 1, prov_item)
-            self.table.setCellWidget(row, 2, self._logins_widget(group["records"]))
+            self.table.setCellWidget(
+                row, 2, self._logins_widget(group["records"], group["municipality"]))
         self.table.blockSignals(False)
         if has_any and not visible:
             self.statusBar().showMessage("No municipalities match the search.", 5000)
 
-    def _logins_widget(self, records: list[LoginRecord]) -> QWidget:
+    def _logins_widget(self, records: list[LoginRecord], municipality: str = "") -> QWidget:
         """The row's login buttons: Admin / BPLO / Treasury + Level 2 open."""
         holder = QWidget()
         layout = QHBoxLayout(holder)
@@ -739,6 +745,18 @@ class MainWindow(QMainWindow):
                 button.clicked.connect(
                     lambda *_, record_id=record.id: self._connect_by_id(record_id))
             layout.addWidget(button)
+
+        if any(r.id in self.windows for r in records):
+            close_btn = QToolButton()
+            close_btn.setObjectName("loginBtn")
+            close_btn.setText("✕")
+            close_btn.setToolTip(
+                f"Close all open windows for {municipality}" if municipality
+                else "Close all open windows for this municipality")
+            close_btn.clicked.connect(
+                lambda *_, recs=tuple(records), muni=municipality:
+                self._close_windows_for(recs, muni))
+            layout.addWidget(close_btn)
         layout.addStretch(1)
         return holder
 
@@ -843,14 +861,22 @@ class MainWindow(QMainWindow):
         window = BrowserWindow(record, self.vault.get, auto_submit=self._auto_submit)
         self.windows[record.id] = window
 
+        def refresh_rows() -> None:
+            try:
+                self._refresh()
+            except RuntimeError:  # main window already gone during shutdown
+                pass
+
         def forget(*_, window=window):
             # Only forget while the mapping still points at THIS window,
             # otherwise a replaced window's cleanup would drop the new one.
             if self.windows.get(record.id) is window:
                 self.windows.pop(record.id, None)
+                QTimer.singleShot(0, refresh_rows)
 
         window.destroyed.connect(forget)
         window.show()
+        QTimer.singleShot(0, refresh_rows)  # show this row's ✕ close button
         return window
 
     def _connect_by_id(self, record_id: str) -> None:
@@ -864,6 +890,30 @@ class MainWindow(QMainWindow):
             return
         window = self._spawn(record)
         window.showMaximized()  # single login: fill the screen
+
+    def _close_windows_for(self, records, municipality: str = "") -> None:
+        """Close every open portal window belonging to these records."""
+        closed = 0
+        for record in records:
+            window = self.windows.pop(record.id, None)
+            if window is not None:
+                window.close()
+                closed += 1
+        label = municipality or "this municipality"
+        self.statusBar().showMessage(
+            f"Closed {closed} window(s) for {label}." if closed
+            else f"No open windows for {label}.", 6000)
+        self._refresh()
+
+    def _close_all_windows(self) -> None:
+        """Close every open portal window, whatever municipality it belongs to."""
+        count = len(self.windows)
+        for window in list(self.windows.values()):
+            window.close()
+        self.windows.clear()
+        self.statusBar().showMessage(
+            f"Closed {count} portal window(s)." if count else "No portal windows open.", 6000)
+        self._refresh()
 
     def _launch_selected(self) -> None:
         ticked_keys = set(self._ticked)
@@ -1054,6 +1104,13 @@ class MainWindow(QMainWindow):
         if group is None:
             return
         menu = QMenu(self)
+        close_group = menu.addAction(
+            f"Close open windows for {group['municipality']}")
+        close_group.setEnabled(any(r.id in self.windows for r in group["records"]))
+        close_group.triggered.connect(
+            lambda *_, recs=tuple(group["records"]), muni=group["municipality"]:
+            self._close_windows_for(recs, muni))
+        menu.addSeparator()
         launch = menu.addAction("Launch session (BPLO + Treasury + Level 2)")
         launch.setEnabled(any(r.category in ("BPLO", "Treasury", "Level 2 Support")
                               for r in group["records"]))
