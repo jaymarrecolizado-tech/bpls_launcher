@@ -8,6 +8,7 @@ portal with nothing to type.
 from __future__ import annotations
 
 import os
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import Callable
@@ -211,8 +212,16 @@ class BrowserWindow(QMainWindow):
         page.loadFinished.connect(self._on_load_finished)
         page.loadProgress.connect(self._on_progress)
 
-        self.view.load(QUrl(record.link))
-        _log(record, f"open link={record.link!r} category={record.category!r} "
+        # Portal links saved without /login (e.g. https://bpbc.ibpls.com/piatcagayan)
+        # go straight to the sign-in page instead of landing -> hop -> login (2 loads).
+        initial_link = record.link
+        parsed_link = urlparse(record.link)
+        if (record.category.strip().lower() in LOGIN_CATEGORIES
+                and (parsed_link.hostname or "").endswith("ibpls.com")
+                and re.fullmatch(r"/[^/]+", parsed_link.path or "")):
+            initial_link = record.link.rstrip("/") + "/login"
+        self.view.load(QUrl(initial_link))
+        _log(record, f"open link={initial_link!r} (saved {record.link!r}) category={record.category!r} "
                      f"has_user={bool(record.username)} has_pass={bool(record.password)} "
                      f"armed={self._armed} auto_submit={auto_submit}")
         if not self._armed and record.category.strip().lower() in LOGIN_CATEGORIES:
