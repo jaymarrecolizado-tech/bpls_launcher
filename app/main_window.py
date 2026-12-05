@@ -415,7 +415,7 @@ class MainWindow(QMainWindow):
         self._search_timer.timeout.connect(self._refresh)
 
         self.setWindowTitle("Portal Launcher")
-        self.resize(860, 560)
+        self.resize(1120, 560)  # wide enough for the full toolbar at first run
         self._build_ui()
         geometry = settings.value("geometry")
         if geometry:

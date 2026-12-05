@@ -122,6 +122,13 @@ QTableView {
 }
 QTableView::item { padding: 8px 12px; border: 0; }
 QTableView::item:selected { background: $SELECT_TINT; color: $TEXT; }
+QTableView::indicator {
+    width: 15px; height: 15px;
+    border: 1px solid $BORDER; border-radius: 4px;
+    background: $SURFACE;
+}
+QTableView::indicator:hover { border-color: $ACCENT; }
+QTableView::indicator:checked { background: $ACCENT; border-color: $ACCENT; }
 
 QHeaderView { background: transparent; }
 QHeaderView::section {
