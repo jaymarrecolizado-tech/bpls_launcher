@@ -15,14 +15,18 @@ from typing import Callable
 from urllib.parse import urlparse
 
 from PySide6.QtCore import QMargins, QRect, QTimer, QUrl, Qt
-from PySide6.QtGui import QAction
+from PySide6.QtGui import QAction, QKeySequence, QShortcut
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import (
+    QLabel,
     QLineEdit,
     QMainWindow,
     QProgressBar,
     QSizePolicy,
+    QTabWidget,
+    QToolBar,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -108,6 +112,7 @@ class LoginView(QWebEngineView):
         super().__init__(parent)
         self._profile = profile
         self._popup: QWebEngineView | None = None
+        self.tab_opener = None  # callable(QUrl) -> opens a new tab (set by BrowserWindow)
 
     def createWindow(self, wintype):  # noqa: N802 (Qt naming)
         popup = QWebEngineView(self)
@@ -118,7 +123,10 @@ class LoginView(QWebEngineView):
 
     def _absorb_popup(self, url: QUrl) -> None:
         if self._popup is not None:
-            self.load(url)
+            if self.tab_opener is not None:
+                self.tab_opener(url)
+            else:
+                self.load(url)
             self._popup.deleteLater()
             self._popup = None
 
@@ -177,6 +185,20 @@ class BrowserWindow(QMainWindow):
         self.view = LoginView(self.profile, self)
         self.view.setPage(page)
 
+        # Tabs: the first tab is the autofill tab; extra tabs share the profile.
+        self.tabs = QTabWidget(self)
+        self.tabs.setTabsClosable(True)
+        self.tabs.setMovable(True)
+        self.tabs.setUsesScrollButtons(True)
+        self.tabs.addTab(self.view, (record.name or "Tab")[:28])
+        new_tab_btn = QToolButton(self.tabs)
+        new_tab_btn.setText("+")
+        new_tab_btn.setToolTip("New tab (Ctrl+T)")
+        new_tab_btn.clicked.connect(lambda: self._new_tab())
+        self.tabs.setCornerWidget(new_tab_btn, Qt.Corner.TopRightCorner)
+        self.tabs.tabCloseRequested.connect(self._close_tab)
+        self.tabs.currentChanged.connect(self._on_tab_changed)
+
         # Thin accent progress line across the top while pages load.
         self.progress = QProgressBar()
         self.progress.setObjectName("browserProgress")
@@ -189,16 +211,16 @@ class BrowserWindow(QMainWindow):
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(0)
         column.addWidget(self.progress)
-        column.addWidget(self.view)
+        column.addWidget(self.tabs)
         self.setCentralWidget(holder)
 
         # Minimal navigation: portals log out, redirect, and offer downloads.
         nav = self.addToolBar("navigation")
         nav.setMovable(False)
-        for label, slot in (("Back", self.view.back), ("Forward", self.view.forward),
-                            ("Reload", self.view.reload),
-                            ("Home", lambda: self.view.load(QUrl(self.record.link))),
-                            ("Autofill", self._manual_autofill)):
+        for label, slot in (("Back", self._cur_back), ("Forward", self._cur_forward),
+                            ("Reload", self._cur_reload), ("Home", self._cur_home),
+                            ("Autofill", self._manual_autofill),
+                            ("Find", self._toggle_find)):
             act = QAction(label, self)
             act.triggered.connect(slot)
             nav.addAction(act)
@@ -206,7 +228,37 @@ class BrowserWindow(QMainWindow):
         self.address.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self.address.returnPressed.connect(self._navigate_from_bar)
         nav.addWidget(self.address)
-        self.view.urlChanged.connect(self._sync_address)
+        self._wire_view(self.view)
+
+        # Find bar (Ctrl+F), docked at the bottom like browser find UI.
+        find_bar = QToolBar("find", self)
+        self.addToolBar(Qt.ToolBarArea.BottomToolBarArea, find_bar)
+        find_bar.setMovable(False)
+        self.find_edit = QLineEdit()
+        self.find_edit.setPlaceholderText("Find in page")
+        self.find_edit.textChanged.connect(lambda _t: self._do_find(False))
+        find_bar.addWidget(self.find_edit)
+        for label, slot in (("Previous", lambda: self._do_find(True)),
+                            ("Next", lambda: self._do_find(False))):
+            act = QAction(label, self)
+            act.triggered.connect(slot)
+            find_bar.addAction(act)
+        self._case_btn = QToolButton(self)
+        self._case_btn.setText("Aa")
+        self._case_btn.setCheckable(True)
+        self._case_btn.setToolTip("Match case")
+        self._case_btn.clicked.connect(lambda: self._do_find(False))
+        find_bar.addWidget(self._case_btn)
+        self._find_status = QLabel()
+        find_bar.addWidget(self._find_status)
+        done_act = QAction("Done", self)
+        done_act.triggered.connect(self._toggle_find)
+        find_bar.addAction(done_act)
+        find_bar.hide()
+        self._find_bar = find_bar
+
+        QShortcut(QKeySequence("Ctrl+F"), self, self._toggle_find)
+        QShortcut(QKeySequence("Ctrl+T"), self, lambda: self._new_tab())
 
         page.loadStarted.connect(self._on_load_started)
         page.loadFinished.connect(self._on_load_finished)
@@ -229,18 +281,116 @@ class BrowserWindow(QMainWindow):
                 "Autofill is off for this login: no saved username/password yet. "
                 "Add them via Edit in Portal Launcher, then press Autofill here.", 0)
 
-    # -- navigation / downloads ----------------------------------------
-    def _sync_address(self, url: QUrl) -> None:
-        if not self.address.hasFocus():
+    # -- tabs ------------------------------------------------------------
+    def _current_view(self) -> LoginView | None:
+        widget = self.tabs.currentWidget()
+        return widget if isinstance(widget, LoginView) else None
+
+    def _wire_view(self, view: LoginView) -> None:
+        view.tab_opener = lambda url: self._new_tab(url)
+        view.urlChanged.connect(lambda url, v=view: self._on_view_url(v, url))
+        view.titleChanged.connect(
+            lambda title, v=view: self._set_tab_text(v, title))
+
+    def _set_tab_text(self, view: LoginView, text: str) -> None:
+        index = self.tabs.indexOf(view)
+        if index >= 0 and text.strip():
+            self.tabs.setTabText(index, text.strip()[:28])
+
+    def _on_view_url(self, view: LoginView, url: QUrl) -> None:
+        if url.isEmpty():
+            return
+        host = url.host()
+        if host:
+            self._set_tab_text(view, host)
+        if view is self._current_view() and not self.address.hasFocus():
             self.address.setText(url.toString())
 
+    def _on_tab_changed(self, _index: int) -> None:
+        view = self._current_view()
+        if view is not None and not self.address.hasFocus():
+            self.address.setText(view.url().toString())
+
+    def _new_tab(self, url: QUrl | None = None) -> LoginView:
+        view = LoginView(self.profile, self)
+        view.setPage(QWebEnginePage(self.profile, view))
+        self._wire_view(view)
+        index = self.tabs.addTab(view, "New Tab")
+        self.tabs.setCurrentIndex(index)
+        if url is not None and not url.isEmpty():
+            view.load(url)
+        else:
+            self.address.clear()
+            self.address.setFocus()
+        return view
+
+    def _close_tab(self, index: int) -> None:
+        view = self.tabs.widget(index)
+        if view is None:
+            return
+        if self.tabs.count() == 1:
+            self.close()  # closing the last tab closes the window
+            return
+        if view is self.view:  # the autofill tab: retire autofill with it
+            self._armed = False
+            self._submitted = True
+            self.view = None
+        self.tabs.removeTab(index)
+        view.deleteLater()
+
+    # -- navigation / downloads ----------------------------------------
+    def _cur_back(self) -> None:
+        if (v := self._current_view()) is not None:
+            v.back()
+
+    def _cur_forward(self) -> None:
+        if (v := self._current_view()) is not None:
+            v.forward()
+
+    def _cur_reload(self) -> None:
+        if (v := self._current_view()) is not None:
+            v.reload()
+
+    def _cur_home(self) -> None:
+        if (v := self._current_view()) is not None:
+            v.load(QUrl(self.record.link))
+
     def _navigate_from_bar(self) -> None:
+        view = self._current_view()
         text = self.address.text().strip()
-        if not text:
+        if view is None or not text:
             return
         if "://" not in text and ("." in text or text.startswith("localhost")):
             text = "https://" + text
-        self.view.load(QUrl(text))
+        view.load(QUrl(text))
+
+    # -- find in page -----------------------------------------------------
+    def _toggle_find(self) -> None:
+        if self._find_bar.isVisible():
+            self._find_bar.hide()
+            if (v := self._current_view()) is not None:
+                v.setFocus()
+            return
+        self._find_bar.show()
+        self.find_edit.setFocus()
+        self.find_edit.selectAll()
+        if self.find_edit.text():
+            self._do_find(False)
+
+    def _do_find(self, backward: bool) -> None:
+        view = self._current_view()
+        text = self.find_edit.text()
+        if view is None or not text:
+            self._find_status.setText("")
+            return
+        flags = 0
+        if backward:
+            flags |= 1  # QWebEnginePage.FindBackward
+        if self._case_btn.isChecked():
+            flags |= 2  # QWebEnginePage.FindCaseSensitive
+        view.findText(text, QWebEnginePage.FindFlag(flags),
+                      lambda found: self._find_status.setText(
+                          "" if found else "Not found"))
 
     def _on_download_requested(self, download) -> None:
         try:
@@ -293,6 +443,10 @@ class BrowserWindow(QMainWindow):
         """User pressed Autofill: re-arm and look at the current page again."""
         if self._closed:
             return
+        if self.view is None:
+            self.statusBar().showMessage(
+                "The autofill tab was closed. Reopen this login to use autofill.", 0)
+            return
         self._armed = True
         self._submitted = False
         self._passes = 0
@@ -303,7 +457,7 @@ class BrowserWindow(QMainWindow):
 
     def _begin_page_look(self) -> None:
         """Start looking at the page that just loaded (once per page)."""
-        if self._closed or not self._armed or self._begun_seq == self._seq:
+        if self._closed or self.view is None or not self._armed or self._begun_seq == self._seq:
             return
         self._begun_seq = self._seq
         self._passes = 0
@@ -311,7 +465,7 @@ class BrowserWindow(QMainWindow):
 
     def _look_at_page(self) -> None:
         """One look at the current page: fill the form, or find the sign-in link."""
-        if self._closed or not self._armed or self._submitted:
+        if self._closed or self.view is None or not self._armed or self._submitted:
             return
         if self._passes >= MAX_AUTOFILL_PASSES:
             self._disarm("Could not find a sign-in form on this page. If the portal has "
@@ -328,7 +482,7 @@ class BrowserWindow(QMainWindow):
             script, 0, lambda raw, seq=seq: self._on_fill_result(raw, seq))
 
     def _on_fill_result(self, raw, seq: int) -> None:
-        if self._closed or not self._armed or seq != self._seq:
+        if self._closed or self.view is None or not self._armed or seq != self._seq:
             return
         result = parse_result(raw)
         if not result:
@@ -367,7 +521,8 @@ class BrowserWindow(QMainWindow):
             lambda raw, seq=seq: self._on_login_link(raw, seq, minimum))
 
     def _on_login_link(self, raw, seq: int, minimum: int) -> None:
-        if self._closed or not self._armed or self._submitted or seq != self._seq:
+        if (self._closed or self.view is None or not self._armed
+                or self._submitted or seq != self._seq):
             return
         result = parse_result(raw)
         if not result:
@@ -392,8 +547,13 @@ class BrowserWindow(QMainWindow):
     def closeEvent(self, event):  # noqa: N802 (Qt naming)
         self._closed = True
         self._armed = False
-        # Tear the view (which owns the page) down before the profile, in that
-        # order, to avoid WebEngine teardown warnings.
+        # Tear the views (which own their pages) down before the profile, in
+        # that order, to avoid WebEngine teardown warnings.
         super().closeEvent(event)
-        self.view.deleteLater()
+        for i in range(self.tabs.count()):
+            widget = self.tabs.widget(i)
+            if widget is not None:
+                widget.deleteLater()
+        if self.view is not None:
+            self.view.deleteLater()
         self.profile.deleteLater()
