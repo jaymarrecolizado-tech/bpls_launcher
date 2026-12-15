@@ -48,6 +48,7 @@ DARK = {
     "SELECT_TINT": SELECT_TINT, "ICON_COLOR": ICON_COLOR,
     "HOVER_BG": "#48484A", "HOVER_BORDER": "#5A5A5E",
     "TOOLBAR_BG": "#242426", "SEGMENTED_ON": "#48484A",
+    "SELECTION_BG": "#1E3A52", "SELECTION_TEXT": "#F5F5F7",
 }
 LIGHT = {
     "ACCENT": "#0071E3", "ACCENT_HOVER": "#0A84FF", "ACCENT_PRESSED": "#0060D0",
@@ -58,6 +59,7 @@ LIGHT = {
     "SELECT_TINT": "rgba(0, 113, 227, 0.14)", "ICON_COLOR": "#3A3A3C",
     "HOVER_BG": "#DCDEE2", "HOVER_BORDER": "#C4C4C8",
     "TOOLBAR_BG": "#F5F5F7", "SEGMENTED_ON": "#FFFFFF",
+    "SELECTION_BG": "#D9EAF9", "SELECTION_TEXT": "#1D1D1F",
 }
 
 _ACTIVE = dict(DARK)
@@ -153,10 +155,12 @@ QTableView {
     alternate-background-color: $SURFACE_ALT;
     border: 0;
     color: $TEXT;
+    selection-background-color: $SELECTION_BG;
+    selection-color: $SELECTION_TEXT;
 }
 QTableView::item { padding: 10px 12px; border: 0; }
 QTableView::item:hover { background: $HOVER_BG; }
-QTableView::item:selected { background: $SELECT_TINT; color: $TEXT; }
+QTableView::item:selected { background: $SELECTION_BG; color: $SELECTION_TEXT; }
 QTableView::indicator, QCheckBox::indicator {
     width: 16px; height: 16px;
     border: 1px solid $BORDER; border-radius: 5px;
@@ -299,8 +303,8 @@ def apply_theme(app: QApplication, mode: str = "dark") -> None:
     palette.setColor(QPalette.ColorRole.Button, QColor(pal["SURFACE"]))
     palette.setColor(QPalette.ColorRole.ButtonText, QColor(pal["TEXT"]))
     palette.setColor(QPalette.ColorRole.PlaceholderText, QColor(pal["TEXT_FAINT"]))
-    palette.setColor(QPalette.ColorRole.Highlight, QColor(pal["ACCENT"]))
-    palette.setColor(QPalette.ColorRole.HighlightedText, QColor(pal["ON_ACCENT"]))
+    palette.setColor(QPalette.ColorRole.Highlight, QColor(pal["SELECTION_BG"]))
+    palette.setColor(QPalette.ColorRole.HighlightedText, QColor(pal["SELECTION_TEXT"]))
     for role in (QPalette.ColorRole.Text, QPalette.ColorRole.ButtonText,
                  QPalette.ColorRole.WindowText):
         palette.setColor(QPalette.ColorGroup.Disabled, role, QColor(pal["TEXT_FAINT"]))

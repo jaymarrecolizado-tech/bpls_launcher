@@ -5,6 +5,7 @@ import os
 import shutil
 import time
 from pathlib import Path
+from typing import Callable
 
 from PySide6.QtCore import QEvent, QSettings, QSize, Qt, QTimer, QUrl
 from PySide6.QtGui import QAction, QBrush, QClipboard, QColor, QFont, QKeySequence
@@ -314,43 +315,86 @@ class SettingsDialog(QDialog):
         return "dark"
 
 
-class MunicipalityEditDialog(QDialog):
-    """Pick one of a municipality's logins to edit its saved credentials."""
+class MunicipalityCredentialsDialog(QDialog):
+    """Show and change the saved credentials of every login in a municipality."""
 
-    def __init__(self, municipality: str, records: list[LoginRecord], parent=None):
+    def __init__(self, municipality: str, records: list[LoginRecord],
+                 on_save: Callable[[], None], parent=None):
         super().__init__(parent)
-        self.chosen_id: str | None = None
-        self.setWindowTitle(f"Edit logins — {municipality or 'Municipality'}")
-        self.setMinimumWidth(440)
+        self._records = list(records)
+        self._on_save = on_save
+        self.setWindowTitle(f"Credentials — {municipality or 'Municipality'}")
+        self.setMinimumWidth(560)
+
         layout = QVBoxLayout(self)
-        heading = QLabel("Choose a login to edit")
+        heading = QLabel(f"{municipality or 'Municipality'} — saved credentials")
         heading.setObjectName("heading")
         layout.addWidget(heading)
-        hint = QLabel("Usernames and passwords are never shown here — "
-                      "open a login to edit its saved credentials.")
+        hint = QLabel("These are the values imported into the vault. Edit them here "
+                      "and press Save to update the encrypted vault.")
         hint.setObjectName("muted")
         hint.setWordWrap(True)
         layout.addWidget(hint)
-        for record in records:
-            creds = []
-            creds.append(record.username if record.username else "no username saved")
-            creds.append("password saved" if record.password else "no password saved")
+
+        self._user_fields: dict[str, QLineEdit] = {}
+        self._pass_fields: dict[str, QLineEdit] = {}
+        for record in self._records:
+            title = QLabel(f"{record.category or 'Login'}  ·  {record.name}")
+            title.setStyleSheet(
+                f"color: {theme.current_palette()['ACCENT_DIM']}; font-weight: 600;")
+            layout.addWidget(title)
+
+            form = QFormLayout()
+            user = QLineEdit(record.username)
+            user.setPlaceholderText("no username saved")
+            password = QLineEdit(record.password)
+            password.setEchoMode(QLineEdit.EchoMode.Password)
+            password.setPlaceholderText("no password saved")
+            show = QToolButton()
+            show.setText("Show")
+            show.setProperty("variant", "ghost")
+            show.clicked.connect(
+                lambda *_, p=password: p.setEchoMode(
+                    QLineEdit.EchoMode.Normal
+                    if p.echoMode() == QLineEdit.EchoMode.Password
+                    else QLineEdit.EchoMode.Password))
+            pw_row = QHBoxLayout()
+            pw_row.addWidget(password)
+            pw_row.addWidget(show)
+            form.addRow("Username:", user)
+            form.addRow("Password:", pw_row)
             if record.link:
-                creds.append(record.link)
-            button = QPushButton(f"{record.name}   ·   " + "   ·   ".join(creds))
-            button.setToolTip(f"Edit {record.name}")
-            button.clicked.connect(
-                lambda *_, rid=record.id: self._choose(rid))
-            layout.addWidget(button)
+                link = QLabel(record.link)
+                link.setObjectName("tinyhint")
+                form.addRow("Link:", link)
+            layout.addLayout(form)
+            self._user_fields[record.id] = user
+            self._pass_fields[record.id] = password
+
+        buttons = QHBoxLayout()
         cancel = QPushButton("Cancel")
         cancel.clicked.connect(self.reject)
-        buttons = QHBoxLayout()
+        save = QPushButton("Save credentials")
+        save.setProperty("variant", "primary")
+        save.setDefault(True)
+        save.clicked.connect(self._save)
         buttons.addStretch(1)
         buttons.addWidget(cancel)
+        buttons.addWidget(save)
         layout.addLayout(buttons)
 
-    def _choose(self, record_id: str) -> None:
-        self.chosen_id = record_id
+    def _save(self) -> None:
+        changed = 0
+        for record in self._records:
+            user = self._user_fields[record.id].text().strip()
+            password = self._pass_fields[record.id].text()
+            if user != record.username or password != record.password:
+                record.username = user
+                record.password = password
+                record.touch()
+                changed += 1
+        if changed:
+            self._on_save()
         self.accept()
 
 
@@ -841,9 +885,13 @@ class MainWindow(QMainWindow):
         edit_btn = QToolButton()
         edit_btn.setObjectName("loginBtn")
         edit_btn.setText("Edit")
+        summary = "\n".join(
+            f"{r.category or 'Login'}: {r.username or '(no username)'} — "
+            f"{'password saved' if r.password else 'no password'}"
+            for r in records)
         edit_btn.setToolTip(
-            f"Edit saved logins for {municipality}" if municipality
-            else "Edit saved logins for this municipality")
+            f"Saved credentials for {municipality or 'this municipality'}:\n{summary}\n\n"
+            "Click to view and edit them")
         edit_btn.clicked.connect(
             lambda *_, recs=tuple(records), muni=municipality:
             self._edit_municipality(recs, muni))
@@ -983,13 +1031,11 @@ class MainWindow(QMainWindow):
         window.showMaximized()  # single login: fill the screen
 
     def _edit_municipality(self, records, municipality: str = "") -> None:
-        """Chooser first, then the existing per-login editor for the pick."""
-        chooser = MunicipalityEditDialog(municipality, list(records), self)
-        if chooser.exec() != QDialog.DialogCode.Accepted or not chooser.chosen_id:
-            return
-        record = self.vault.get(chooser.chosen_id)
-        if record is not None:
-            self._edit_record(record)
+        """Edit every saved credential for one municipality in one dialog."""
+        dialog = MunicipalityCredentialsDialog(
+            municipality, list(records), self.vault.save, self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self._refresh()
 
     def _close_windows_for(self, records, municipality: str = "") -> None:
         """Close every open portal window belonging to these records."""
