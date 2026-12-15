@@ -200,7 +200,7 @@ check("other site", "arrived on the other site", "localhost" in str(s.get("url")
 check("other site", "nothing typed there", not s.get("user") and not s.get("pass"), str(s))
 check("other site", "nothing submitted", s.get("submits", 0) == 0, str(s))
 check("other site", "status bar says why",
-      "different site" in w.statusBar().currentMessage(),
+      "nothing was typed" in w.statusBar().currentMessage(),
       repr(w.statusBar().currentMessage()))
 close(w)
 

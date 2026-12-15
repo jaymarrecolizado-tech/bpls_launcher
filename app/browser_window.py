@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import re
+import unicodedata
 from datetime import datetime
 from pathlib import Path
 from typing import Callable
@@ -264,14 +265,23 @@ class BrowserWindow(QMainWindow):
         page.loadFinished.connect(self._on_load_finished)
         page.loadProgress.connect(self._on_progress)
 
-        # Portal links saved without /login (e.g. https://bpbc.ibpls.com/piatcagayan)
-        # go straight to the sign-in page instead of landing -> hop -> login (2 loads).
+        # The ibpls portal uses /{municipality}{province}/login. Saved sheets
+        # sometimes carry a bare /{municipality} link (404) - rebuild it from
+        # the record's municipality + province so Gattaran -> gattarancagayan.
         initial_link = record.link
         parsed_link = urlparse(record.link)
-        if (record.category.strip().lower() in LOGIN_CATEGORIES
-                and (parsed_link.hostname or "").endswith("ibpls.com")
-                and re.fullmatch(r"/[^/]+", parsed_link.path or "")):
-            initial_link = record.link.rstrip("/") + "/login"
+        host = (parsed_link.hostname or "").lower()
+        if record.category.strip().lower() in LOGIN_CATEGORIES and host.endswith("ibpls.com"):
+            slug = re.sub(
+                r"[^a-z0-9]", "",
+                unicodedata.normalize("NFKD",
+                                      (record.municipality + record.province))
+                .encode("ascii", "ignore").decode().lower())
+            if slug:
+                expected = f"/{slug}/login"
+                if parsed_link.path.rstrip("/") != expected:
+                    initial_link = f"{parsed_link.scheme or 'https'}://{host}{expected}"
+                    _log(record, f"corrected portal link: {record.link!r} -> {initial_link!r}")
         self.view.load(QUrl(initial_link))
         _log(record, f"open link={initial_link!r} (saved {record.link!r}) category={record.category!r} "
                      f"has_user={bool(record.username)} has_pass={bool(record.password)} "
@@ -490,8 +500,8 @@ class BrowserWindow(QMainWindow):
         _log(self.record, f"fill result pass={self._passes} {result}")
         if result.get("skipped"):
             if result.get("reason") == "different site":
-                self._disarm("This page is on a different site than the saved link, so "
-                             "your username and password were not entered.")
+                self._disarm("Could not reach the portal (check your connection or DNS) "
+                             "or the page moved to another site - nothing was typed.")
             else:
                 self._disarm("")  # sign-up / reset / change-password screen: leave it
             return
