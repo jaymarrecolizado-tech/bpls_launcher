@@ -52,6 +52,8 @@ from .theme import ACCENT, ACCENT_DIM, TEXT_MUTED, icon as theme_icon
 IDLE_LOCK_SECONDS = 600  # 10 minutes
 CLIPBOARD_WIPE_MS = 30_000
 DEFAULT_CATEGORIES = ["BPLO", "Treasury", "Level 2 Support", "Admin"]
+LOGIN_BUTTON_WIDTH = 92
+LOGIN_BUTTON_HEIGHT = 30
 
 
 def location_parts(record: LoginRecord) -> tuple[str, str]:
@@ -863,6 +865,7 @@ class MainWindow(QMainWindow):
             button = QToolButton()
             button.setObjectName("loginBtn")
             button.setText(label)
+            button.setFixedSize(LOGIN_BUTTON_WIDTH, LOGIN_BUTTON_HEIGHT)
             button.setToolTip(tooltip)
             button.setEnabled(enabled)
             if enabled:
@@ -873,6 +876,7 @@ class MainWindow(QMainWindow):
         if any(r.id in self.windows for r in records):
             close_btn = QToolButton()
             close_btn.setObjectName("loginBtn")
+            close_btn.setFixedSize(LOGIN_BUTTON_WIDTH, LOGIN_BUTTON_HEIGHT)
             close_btn.setText("✕")
             close_btn.setToolTip(
                 f"Close all open windows for {municipality}" if municipality
@@ -884,6 +888,7 @@ class MainWindow(QMainWindow):
 
         edit_btn = QToolButton()
         edit_btn.setObjectName("loginBtn")
+        edit_btn.setFixedSize(LOGIN_BUTTON_WIDTH, LOGIN_BUTTON_HEIGHT)
         edit_btn.setText("Edit")
         summary = "\n".join(
             f"{r.category or 'Login'}: {r.username or '(no username)'} — "
