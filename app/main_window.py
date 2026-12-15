@@ -822,6 +822,10 @@ class MainWindow(QMainWindow):
                 QBrush(QColor(theme.current_palette()["TEXT_MUTED"])))
             self.table.setItem(row, 0, muni_item)
             self.table.setItem(row, 1, prov_item)
+            stale = self.table.cellWidget(row, 2)  # hide the previous pill row now
+            if stale is not None:
+                stale.setParent(None)
+                stale.deleteLater()
             self.table.setCellWidget(
                 row, 2, self._logins_widget(group["records"], group["municipality"]))
         self.table.blockSignals(False)
@@ -861,52 +865,63 @@ class MainWindow(QMainWindow):
                 buttons.append(("Level 2", level2,
                                 "No link set - edit this login to add one", False))
 
-        has_open = any(r.id in self.windows for r in records)
-        labels = [b[0] for b in buttons] + (["✕"] if has_open else []) + ["Edit"]
-        width = max(
-            LOGIN_BUTTON_MIN_WIDTH,
-            max(QApplication.fontMetrics().horizontalAdvance(t) for t in labels) + 34)
+        pills: list[QToolButton] = []
+
+        def add_pill(label: str, tooltip: str, enabled: bool, on_click) -> QToolButton:
+            pill = QToolButton()
+            pill.setObjectName("loginBtn")
+            pill.setText(label)
+            pill.setToolTip(tooltip)
+            pill.setEnabled(enabled)
+            pill.ensurePolished()  # let the stylesheet settle before measuring
+            if on_click is not None:
+                pill.clicked.connect(on_click)
+            layout.addWidget(pill)
+            pills.append(pill)
+            return pill
 
         for label, record, tooltip, enabled in buttons:
-            button = QToolButton()
-            button.setObjectName("loginBtn")
-            button.setText(label)
-            button.setFixedSize(width, LOGIN_BUTTON_HEIGHT)
-            button.setToolTip(tooltip)
-            button.setEnabled(enabled)
-            if enabled:
-                button.clicked.connect(
-                    lambda *_, record_id=record.id: self._connect_by_id(record_id))
-            layout.addWidget(button)
+            add_pill(label, tooltip, enabled,
+                     (lambda *_, record_id=record.id: self._connect_by_id(record_id))
+                     if enabled else None)
 
+        close_btn = None
         if any(r.id in self.windows for r in records):
-            close_btn = QToolButton()
-            close_btn.setObjectName("loginBtn")
-            close_btn.setFixedSize(width, LOGIN_BUTTON_HEIGHT)
-            close_btn.setText("✕")
-            close_btn.setToolTip(
+            close_btn = add_pill(
+                "✕",
                 f"Close all open windows for {municipality}" if municipality
-                else "Close all open windows for this municipality")
-            close_btn.clicked.connect(
+                else "Close all open windows for this municipality",
+                True,
                 lambda *_, recs=tuple(records), muni=municipality:
                 self._close_windows_for(recs, muni))
-            layout.addWidget(close_btn)
 
-        edit_btn = QToolButton()
-        edit_btn.setObjectName("loginBtn")
-        edit_btn.setFixedSize(width, LOGIN_BUTTON_HEIGHT)
-        edit_btn.setText("Edit")
         summary = "\n".join(
             f"{r.category or 'Login'}: {r.username or '(no username)'} — "
             f"{'password saved' if r.password else 'no password'}"
             for r in records)
-        edit_btn.setToolTip(
-            f"Saved credentials for {municipality or 'this municipality'}:\n{summary}\n\n"
-            "Click to view and edit them")
-        edit_btn.clicked.connect(
-            lambda *_, recs=tuple(records), muni=municipality:
-            self._edit_municipality(recs, muni))
-        layout.addWidget(edit_btn)
+        add_pill("Edit",
+                 f"Saved credentials for {municipality or 'this municipality'}:\n"
+                 f"{summary}\n\nClick to view and edit them",
+                 True,
+                 lambda *_, recs=tuple(records), muni=municipality:
+                 self._edit_municipality(recs, muni))
+
+        # Measure instead of guessing pixels: the fixed 32 px box left barely
+        # any room around the label, which is what made the pills look cramped.
+        metrics = pills[0].fontMetrics()
+        width = max(LOGIN_BUTTON_MIN_WIDTH,
+                    max(metrics.horizontalAdvance(p.text()) for p in pills) + 40)
+        height = max(LOGIN_BUTTON_HEIGHT,
+                     metrics.height() + 22)
+        for pill in pills:
+            pill.setFixedHeight(height)
+            pill.setMinimumWidth(width)
+            if pill is not close_btn:  # the ✕ stays compact
+                pill.setFixedWidth(width)
+        if close_btn is not None:
+            close_btn.setFixedWidth(max(40, close_btn.sizeHint().width()))
+        self.table.verticalHeader().setDefaultSectionSize(height + 16)
+        layout.setAlignment(Qt.AlignmentFlag.AlignVCenter)
         layout.addStretch(1)
         return holder
 
